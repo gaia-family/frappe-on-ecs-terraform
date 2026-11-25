@@ -23,6 +23,9 @@ resource "aws_db_parameter_group" "this" {
   }
 }
 
+# PoC: short backups and no deletion protection so it tears down cleanly.
+#trivy:ignore:AWS-0077
+#trivy:ignore:AWS-0177
 resource "aws_db_instance" "this" {
   identifier     = var.name
   engine         = "mariadb"
@@ -66,7 +69,6 @@ resource "aws_elasticache_replication_group" "this" {
   engine_version       = "7.1"
   node_type            = var.redis_node_type
   num_cache_clusters   = 1
-  parameter_group_name = "default.redis7"
   port                 = 6379
 
   subnet_group_name  = aws_elasticache_subnet_group.this.name

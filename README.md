@@ -76,6 +76,23 @@ terraform/stack/        everything else (applied by CI on every push to main)
 - **Tear down:** `terraform destroy` in `terraform/stack`, then in `terraform/bootstrap`
   (empty the ECR repository and state bucket first).
 
+## Checks
+
+Every pull request runs `terraform fmt` and `validate`, `tflint` (with the
+AWS ruleset), `shellcheck` and a `trivy` misconfiguration scan. The deploy
+workflow runs the same checks before it builds. None of them need AWS
+credentials. To run them locally:
+
+```bash
+docker run --rm -v "$PWD":/w -w /w hashicorp/terraform:1.17.2 fmt -recursive -check terraform
+docker run --rm -v "$PWD":/data -w /data --entrypoint sh ghcr.io/terraform-linters/tflint:v0.66.0 -c 'tflint --init && tflint --recursive --config /data/.tflint.hcl'
+docker run --rm -v "$PWD":/mnt koalaman/shellcheck:v0.11.0 image/migrate.sh
+docker run --rm -v "$PWD":/src aquasec/trivy:0.76.2 config --severity MEDIUM,HIGH,CRITICAL --exit-code 1 /src/terraform
+```
+
+Deliberate PoC trade-offs (no deletion protection, open egress for the task)
+are ignored inline with `#trivy:ignore`, next to a comment saying why.
+
 ## Things that bite
 
 - **Site name.** Frappe picks the site from the Host header, and ALB health
