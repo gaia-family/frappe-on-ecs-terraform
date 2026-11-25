@@ -1,0 +1,99 @@
+name: deploy
+
+# Every push to main builds an image tagged with the commit SHA, then runs
+# terraform apply with that tag. Terraform owns the task definition, so there
+# is one source of truth and no drift between CI and state.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  IMAGE: ${{ vars.ECR_REPOSITORY_URL }}:${{ github.sha }}
+  TF_VERSION: 1.17.2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: image
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform/stack
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Write tfvars
+        env:
+          STACK_TFVARS: ${{ vars.STACK_TFVARS }}
+        run: printf '%s\n' "$STACK_TFVARS" > ci.auto.tfvars
+
+      - name: terraform init
+        run: >
+          terraform init -input=false
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=stack.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION }}"
+
+      - name: terraform plan
+        run: terraform plan -input=false -out=tfplan -var "image_tag=${{ github.sha }}"
+
+      # Blocks until the ECS service is stable (wait_for_steady_state).
+      - name: terraform apply
+        run: terraform apply -input=false tfplan
+
+      # A failed deploy rolls back and the service is "stable" again on the
+      # old task definition. Fail the job if the new one isn't what's running.
+      - name: Check the new task definition is live
+        run: |
+          expected=$(terraform output -raw task_definition_arn)
+          read -r running state < <(aws ecs describe-services \
+            --cluster "$(terraform output -raw cluster_name)" \
+            --services "$(terraform output -raw service_name)" \
+            --query 'services[0].deployments[?status==`PRIMARY`] | [0].[taskDefinition, rolloutState]' \
+            --output text)
+          echo "expected: $expected"
+          echo "running:  $running ($state)"
+          [ "$running" = "$expected" ] && [ "$state" = "COMPLETED" ]
