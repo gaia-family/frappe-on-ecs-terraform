@@ -144,3 +144,8 @@ are ignored inline with `#trivy:ignore`, next to a comment saying why.
   `new-site` uses `--mariadb-user-host-login-scope=%`. Character set must be
   utf8mb4 (the parameter group sets it).
 - **Redis TLS.** With transit encryption on, every Redis URL must be `rediss://`.
+- **Scheduler and time zone.** A new site runs no scheduled jobs until the
+  Administrator completes the setup wizard at first login. That is Frappe's
+  own order: the wizard sets the time zone, then turns the scheduler on.
+  Changing the time zone after jobs have run stalls them until the wall clock
+  catches up with their last recorded run.

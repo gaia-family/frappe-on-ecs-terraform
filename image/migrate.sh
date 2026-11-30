@@ -59,8 +59,10 @@ if [ ! -f "sites/$SITE_NAME/site_config.json" ]; then
     --db-root-password "$DB_ROOT_PASSWORD" \
     --admin-password "$ADMIN_PASSWORD" \
     --mariadb-user-host-login-scope='%'
-  # New sites start with the scheduler off.
-  bench --site "$SITE_NAME" enable-scheduler
+  # The scheduler stays off until someone completes the setup wizard, which
+  # sets the time zone first and then turns the scheduler on. Don't enable it
+  # here: jobs would record their runs in the default zone, and the wizard's
+  # zone change would stall them for hours.
 fi
 
 # shellcheck disable=SC2016
