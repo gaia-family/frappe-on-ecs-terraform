@@ -96,23 +96,31 @@ resource "aws_ecr_lifecycle_policy" "frappe" {
 }
 
 # GitHub Actions deploy role
+#
+# Optional. Leave it off (create_github_deploy_role = false) to deploy from
+# your own machine, or when your organization manages IAM centrally.
+
+locals {
+  create_github_role = var.create_github_deploy_role
+}
 
 resource "aws_iam_openid_connect_provider" "github" {
-  count = var.create_github_oidc_provider ? 1 : 0
+  count = local.create_github_role && var.create_github_oidc_provider ? 1 : 0
 
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
 }
 
 locals {
-  github_oidc_provider_arn = (
-    var.create_github_oidc_provider
-    ? aws_iam_openid_connect_provider.github[0].arn
-    : "arn:aws:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com"
+  github_oidc_provider_arn = try(
+    aws_iam_openid_connect_provider.github[0].arn,
+    "arn:aws:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com",
   )
 }
 
 data "aws_iam_policy_document" "github_trust" {
+  count = local.create_github_role ? 1 : 0
+
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
@@ -137,16 +145,20 @@ data "aws_iam_policy_document" "github_trust" {
 }
 
 resource "aws_iam_role" "github_deploy" {
+  count              = local.create_github_role ? 1 : 0
   name               = "${var.name}-github-deploy"
-  assume_role_policy = data.aws_iam_policy_document.github_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_trust[0].json
 }
 
 # Terraform in CI creates everything in the stack, so this role is broad on
 # the services the stack uses. IAM is limited to roles named after the stack.
 data "aws_iam_policy_document" "github_deploy" {
+  count = local.create_github_role ? 1 : 0
+
   statement {
     sid = "StackServices"
     actions = [
+      "acm:*",
       "ec2:*SecurityGroup*",
       "ec2:Describe*",
       "ec2:CreateTags",
@@ -157,6 +169,11 @@ data "aws_iam_policy_document" "github_deploy" {
       "elasticloadbalancing:*",
       "logs:*",
       "rds:*",
+      "route53:ChangeResourceRecordSets",
+      "route53:GetChange",
+      "route53:GetHostedZone",
+      "route53:ListResourceRecordSets",
+      "route53:ListTagsForResource",
       "secretsmanager:*",
     ]
     resources = ["*"]
@@ -228,7 +245,8 @@ data "aws_iam_policy_document" "github_deploy" {
 }
 
 resource "aws_iam_role_policy" "github_deploy" {
+  count  = local.create_github_role ? 1 : 0
   name   = "deploy"
-  role   = aws_iam_role.github_deploy.id
-  policy = data.aws_iam_policy_document.github_deploy.json
+  role   = aws_iam_role.github_deploy[0].id
+  policy = data.aws_iam_policy_document.github_deploy[0].json
 }

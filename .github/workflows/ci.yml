@@ -20,7 +20,7 @@ env:
 
 jobs:
   terraform:
-    name: terraform fmt and validate
+    name: terraform fmt, validate and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +28,15 @@ jobs:
       - name: fmt
         run: docker run --rm -v "$PWD":/w -w /w "$TERRAFORM_IMAGE" fmt -recursive -check -diff terraform
 
-      - name: validate
+      # terraform test runs tests/*.tftest.hcl against a mocked AWS provider:
+      # no credentials, nothing created.
+      - name: validate and test
         run: |
           for root in terraform/bootstrap terraform/stack; do
             echo "::group::$root"
             docker run --rm -v "$PWD":/w -w "/w/$root" "$TERRAFORM_IMAGE" init -backend=false -input=false
             docker run --rm -v "$PWD":/w -w "/w/$root" "$TERRAFORM_IMAGE" validate
+            docker run --rm -v "$PWD":/w -w "/w/$root" "$TERRAFORM_IMAGE" test
             echo "::endgroup::"
           done
 

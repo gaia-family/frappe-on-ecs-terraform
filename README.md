@@ -6,7 +6,8 @@ subnets that can reach the internet (NAT or endpoints).
 
 ## What it creates
 
-- **ALB** with HTTPS (your ACM certificate), sticky sessions for Socket.IO
+- **ALB** with HTTPS, sticky sessions for Socket.IO
+- **TLS and DNS** that work with any DNS provider (see below)
 - **ECS service with one Fargate task** holding eight containers:
   - `migrate` configures `sites/`, creates the site on first boot, runs `bench migrate`, then exits
   - `nginx`, `gunicorn`, `socketio`, `worker`, `scheduler`: the usual Frappe processes
@@ -15,7 +16,7 @@ subnets that can reach the internet (NAT or endpoints).
 - **ElastiCache Redis 7.1**, one node, TLS on (cache, queue and Socket.IO share it)
 - **EFS** mounted at `sites/` in every container (site config and uploaded files)
 - **Secrets Manager** for the Administrator password
-- **IAM** roles for ECS, and one for GitHub Actions (OIDC, main branch only)
+- **IAM** roles for ECS, and optionally one for GitHub Actions (OIDC, main branch only)
 
 Roughly $90/month in us-east-1 at the default sizes, before Datadog.
 
@@ -59,8 +60,39 @@ terraform/stack/        everything else (applied by CI on every push to main)
 4. Push to `main`. The first run takes 15 to 25 minutes: RDS and ElastiCache
    take about 10 minutes to create, then `bench new-site` runs in the task.
 
-5. Point a DNS record for `site_name` at the `alb_dns_name` output, then log in
-   as `Administrator`. The password is in the `frappe-poc/admin-password` secret.
+5. If you brought your own certificate, create the record from the
+   `dns_record` output at your DNS provider. Then log in as `Administrator`.
+   The password is in the `frappe-poc/admin-password` secret.
+
+To deploy from your own machine instead of CI, apply bootstrap with
+`-var create_github_deploy_role=false`, push the image to the ECR repository
+yourself, and run `terraform apply` in `terraform/stack` with your tfvars and
+`-var image_tag=<tag>`. Without the Actions variables, the deploy workflow
+skips itself and only runs the checks.
+
+## TLS and DNS
+
+Set one of these in your tfvars:
+
+| You have | Set | Terraform creates |
+|---|---|---|
+| A certificate in ACM, DNS anywhere (Cloudflare, Vercel, your registrar) | `certificate_arn` | Nothing. Add the CNAME from the `dns_record` output yourself. |
+| A Route53 hosted zone for the domain | `route53_zone_id` | The certificate, its validation record, and an alias record to the ALB |
+
+Setting neither fails the plan with a message saying which to pick. With
+both set, Terraform uses your certificate and still manages the Route53 record.
+
+## Datadog
+
+Traces, logs and container metrics are tagged with `service`, `env` and
+`version` (the image tag). Set `datadog_service` and `environment` so a
+deploy is easy to tell apart from anything else in your Datadog org, for
+example `datadog_service = "frappe-poc"` and `environment = "poc"`. A new
+service or env needs no setup in Datadog; it appears once data arrives.
+
+The only Datadog setup is an API key (Organization Settings, API Keys, New
+Key), stored in Secrets Manager as in step 1. Give the deploy its own key so
+it can be revoked without touching anything else.
 
 ## Day to day
 
@@ -78,13 +110,17 @@ terraform/stack/        everything else (applied by CI on every push to main)
 
 ## Checks
 
-Every pull request runs `terraform fmt` and `validate`, `tflint` (with the
-AWS ruleset), `shellcheck` and a `trivy` misconfiguration scan. The deploy
+Every pull request runs `terraform fmt`, `validate` and `test`, `tflint`
+(with the AWS ruleset), `shellcheck` and a `trivy` misconfiguration scan.
+`terraform test` runs `tests/*.tftest.hcl` in each root against a mocked AWS
+provider: it checks which resources each set of inputs produces (for example
+both TLS modes) without creating anything. The deploy
 workflow runs the same checks before it builds. None of them need AWS
 credentials. To run them locally:
 
 ```bash
 docker run --rm -v "$PWD":/w -w /w hashicorp/terraform:1.17.2 fmt -recursive -check terraform
+docker run --rm -v "$PWD":/w -w /w/terraform/stack hashicorp/terraform:1.17.2 test
 docker run --rm -v "$PWD":/data -w /data --entrypoint sh ghcr.io/terraform-linters/tflint:v0.66.0 -c 'tflint --init && tflint --recursive --config /data/.tflint.hcl'
 docker run --rm -v "$PWD":/mnt koalaman/shellcheck:v0.11.0 image/migrate.sh
 docker run --rm -v "$PWD":/src aquasec/trivy:0.76.2 config --severity MEDIUM,HIGH,CRITICAL --exit-code 1 /src/terraform
