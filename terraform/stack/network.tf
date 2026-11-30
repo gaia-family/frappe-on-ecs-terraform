@@ -55,7 +55,9 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
   to_port                      = 8080
 }
 
-# The task pulls images and talks to Datadog and AWS APIs.
+# The task pulls images (ECR, Docker Hub) and talks to Datadog and AWS APIs,
+# none of which have fixed IPs.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "app_all" {
   security_group_id = aws_security_group.app.id
   cidr_ipv4         = "0.0.0.0/0"

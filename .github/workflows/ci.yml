@@ -1,0 +1,69 @@
+name: ci
+
+# Static checks, no AWS access needed. Runs on every pull request, and the
+# deploy workflow calls it first so main never applies unchecked code.
+# Each tool runs from a pinned container image, so the same commands work
+# locally (see README, "Checks").
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TERRAFORM_IMAGE: hashicorp/terraform:1.17.2
+  TFLINT_IMAGE: ghcr.io/terraform-linters/tflint:v0.66.0
+  TRIVY_IMAGE: aquasec/trivy:0.76.2
+  SHELLCHECK_IMAGE: koalaman/shellcheck:v0.11.0
+
+jobs:
+  terraform:
+    name: terraform fmt and validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: fmt
+        run: docker run --rm -v "$PWD":/w -w /w "$TERRAFORM_IMAGE" fmt -recursive -check -diff terraform
+
+      - name: validate
+        run: |
+          for root in terraform/bootstrap terraform/stack; do
+            echo "::group::$root"
+            docker run --rm -v "$PWD":/w -w "/w/$root" "$TERRAFORM_IMAGE" init -backend=false -input=false
+            docker run --rm -v "$PWD":/w -w "/w/$root" "$TERRAFORM_IMAGE" validate
+            echo "::endgroup::"
+          done
+
+  lint:
+    name: tflint and shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tflint
+        env:
+          # tflint --init downloads the AWS ruleset from GitHub releases.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >
+          docker run --rm -v "$PWD":/data -w /data -e GITHUB_TOKEN
+          --entrypoint sh "$TFLINT_IMAGE"
+          -c 'tflint --init && tflint --recursive --config /data/.tflint.hcl --format compact'
+
+      - name: shellcheck
+        run: docker run --rm -v "$PWD":/mnt "$SHELLCHECK_IMAGE" image/migrate.sh
+
+  security:
+    name: trivy config scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Intentional PoC trade-offs are ignored inline (#trivy:ignore) with
+      # the reason next to the resource.
+      - name: trivy
+        run: >
+          docker run --rm -v "$PWD":/src "$TRIVY_IMAGE"
+          config --severity MEDIUM,HIGH,CRITICAL --exit-code 1 /src/terraform

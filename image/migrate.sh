@@ -35,6 +35,8 @@ ln -sfn "$BENCH/assets" sites/assets
 ls -1 apps >sites/apps.txt.tmp && mv sites/apps.txt.tmp sites/apps.txt
 
 echo "Writing common_site_config.json"
+# $db_host etc. are jq variables, so the filter is single-quoted on purpose.
+# shellcheck disable=SC2016
 write_json sites/common_site_config.json \
   '. + {
     db_host: $db_host,
@@ -61,6 +63,7 @@ if [ ! -f "sites/$SITE_NAME/site_config.json" ]; then
   bench --site "$SITE_NAME" enable-scheduler
 fi
 
+# shellcheck disable=SC2016
 write_json "sites/$SITE_NAME/site_config.json" \
   '. + {host_name: $host_name}' \
   --arg host_name "https://$SITE_NAME"

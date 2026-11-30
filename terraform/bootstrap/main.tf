@@ -46,6 +46,9 @@ resource "aws_s3_bucket_versioning" "tf_state" {
   }
 }
 
+# SSE-S3 is enough for state here; a customer managed KMS key adds cost and
+# a key policy to manage for no extra protection in a PoC.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "tf_state" {
   bucket = aws_s3_bucket.tf_state.id
 
