@@ -181,3 +181,43 @@ run "datadog_service_tag" {
     error_message = "Traced processes and the agent must carry DD_SERVICE=frappe-poc."
   }
 }
+
+run "data_stores_default_to_the_task_subnets" {
+  command = apply
+
+  variables {
+    certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/existing"
+  }
+
+  assert {
+    condition = (
+      toset(aws_db_subnet_group.this.subnet_ids) == toset(var.private_subnet_ids)
+      && toset(aws_elasticache_subnet_group.this.subnet_ids) == toset(var.private_subnet_ids)
+      && toset(keys(aws_efs_mount_target.sites)) == toset(var.private_subnet_ids)
+    )
+    error_message = "Without data_subnet_ids, RDS, Redis and EFS use the task subnets."
+  }
+}
+
+run "data_stores_in_isolated_subnets" {
+  command = apply
+
+  variables {
+    certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/existing"
+    data_subnet_ids = ["subnet-db-a", "subnet-db-b"]
+  }
+
+  assert {
+    condition = (
+      toset(aws_db_subnet_group.this.subnet_ids) == toset(["subnet-db-a", "subnet-db-b"])
+      && toset(aws_elasticache_subnet_group.this.subnet_ids) == toset(["subnet-db-a", "subnet-db-b"])
+      && toset(keys(aws_efs_mount_target.sites)) == toset(["subnet-db-a", "subnet-db-b"])
+    )
+    error_message = "RDS, Redis and EFS must use data_subnet_ids when set."
+  }
+
+  assert {
+    condition     = toset(aws_ecs_service.frappe.network_configuration[0].subnets) == toset(var.private_subnet_ids)
+    error_message = "The task stays in the private subnets."
+  }
+}

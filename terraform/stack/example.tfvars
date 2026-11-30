@@ -4,6 +4,8 @@
 aws_region         = "us-east-1"
 vpc_id             = "vpc-0123456789abcdef0"
 private_subnet_ids = ["subnet-aaaa", "subnet-bbbb"]
+# Optional: isolated subnets for RDS, Redis and EFS (same AZs as above).
+# data_subnet_ids  = ["subnet-cccc", "subnet-dddd"]
 alb_subnet_ids     = ["subnet-aaaa", "subnet-bbbb"]
 alb_internal       = true
 site_name          = "frappe-poc.example.com"
