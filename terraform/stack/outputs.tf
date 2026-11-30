@@ -1,6 +1,14 @@
 output "alb_dns_name" {
-  description = "Point a CNAME for site_name at this."
-  value       = aws_lb.this.dns_name
+  value = aws_lb.this.dns_name
+}
+
+output "dns_record" {
+  description = "The record site_name needs. Null when Terraform manages it in Route53."
+  value = local.manage_dns ? null : {
+    name  = var.site_name
+    type  = "CNAME"
+    value = aws_lb.this.dns_name
+  }
 }
 
 output "cluster_name" {

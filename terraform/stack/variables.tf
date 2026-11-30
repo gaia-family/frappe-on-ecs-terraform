@@ -15,6 +15,12 @@ variable "environment" {
   default     = "poc"
 }
 
+variable "datadog_service" {
+  description = "Datadog service tag. Change it when the Datadog org already has a service called frappe."
+  type        = string
+  default     = "frappe"
+}
+
 variable "tags" {
   type    = map(string)
   default = { project = "frappe-poc" }
@@ -48,15 +54,34 @@ variable "alb_ingress_cidrs" {
   default     = []
 }
 
+# DNS and TLS: set one of these two.
+#
+#   certificate_arn   You have a cert and manage DNS yourself, with any
+#                     provider. Create the record from the dns_record output.
+#   route53_zone_id   Your DNS is in Route53. Terraform creates the cert,
+#                     validates it and creates the record.
+
 variable "certificate_arn" {
-  description = "ACM certificate covering site_name."
+  description = "Existing ACM certificate covering site_name. Leave null to have Terraform create one in route53_zone_id."
   type        = string
+  default     = null
+
+  validation {
+    condition     = var.certificate_arn != null || var.route53_zone_id != null
+    error_message = "Set certificate_arn (bring your own cert, any DNS provider) or route53_zone_id (Terraform creates the cert and DNS record)."
+  }
+}
+
+variable "route53_zone_id" {
+  description = "Route53 hosted zone for site_name. When set, Terraform creates the DNS record, and the certificate too unless certificate_arn is set."
+  type        = string
+  default     = null
 }
 
 # The site
 
 variable "site_name" {
-  description = "Hostname users browse to. Point a DNS record at the alb_dns_name output."
+  description = "Hostname users browse to, e.g. erp.example.com."
   type        = string
 }
 

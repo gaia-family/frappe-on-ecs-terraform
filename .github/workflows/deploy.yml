@@ -28,6 +28,9 @@ jobs:
 
   build:
     needs: checks
+    # Skip cleanly in forks and in repos that deploy from a laptop: deploys
+    # only run once the AWS variables from the README are set.
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -26,7 +26,7 @@ locals {
 
   # Unified service tagging: lets Datadog tie traces, logs and metrics
   # together and mark each deploy by version.
-  dd_service = "frappe"
+  dd_service = var.datadog_service
   dd_tags    = "env:${var.environment},service:${local.dd_service},version:${var.image_tag}"
 
   dd_env = [
