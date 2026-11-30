@@ -33,8 +33,14 @@ variable "vpc_id" {
 }
 
 variable "private_subnet_ids" {
-  description = "Subnets for the task, RDS, Redis and EFS. Need a route to ECR, Datadog and Docker Hub (NAT or endpoints)."
+  description = "Subnets for the task. Need a route to ECR, Datadog and Docker Hub (NAT or endpoints)."
   type        = list(string)
+}
+
+variable "data_subnet_ids" {
+  description = "Subnets for RDS, Redis and EFS, e.g. isolated subnets with no internet route. Must span the same AZs as private_subnet_ids. Defaults to private_subnet_ids."
+  type        = list(string)
+  default     = null
 }
 
 variable "alb_subnet_ids" {

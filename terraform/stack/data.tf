@@ -1,10 +1,15 @@
 # The three things that hold state: MariaDB, Redis and the shared sites/ volume.
+# None of them needs the internet, so they can live in isolated subnets.
+
+locals {
+  data_subnet_ids = var.data_subnet_ids != null ? var.data_subnet_ids : var.private_subnet_ids
+}
 
 # MariaDB
 
 resource "aws_db_subnet_group" "this" {
   name       = var.name
-  subnet_ids = var.private_subnet_ids
+  subnet_ids = local.data_subnet_ids
 }
 
 # Frappe checks these at new-site and refuses anything but utf8mb4.
@@ -59,7 +64,7 @@ resource "aws_db_instance" "this" {
 
 resource "aws_elasticache_subnet_group" "this" {
   name       = var.name
-  subnet_ids = var.private_subnet_ids
+  subnet_ids = local.data_subnet_ids
 }
 
 resource "aws_elasticache_replication_group" "this" {
@@ -95,7 +100,7 @@ resource "aws_efs_file_system" "sites" {
 }
 
 resource "aws_efs_mount_target" "sites" {
-  for_each        = toset(var.private_subnet_ids)
+  for_each        = toset(local.data_subnet_ids)
   file_system_id  = aws_efs_file_system.sites.id
   subnet_id       = each.value
   security_groups = [aws_security_group.data["efs"].id]
