@@ -1,14 +1,19 @@
 # One ECS service running one task. The task holds every Frappe process as
-# its own container, plus two Datadog sidecars:
+# its own container:
 #
-#   log_router     Fluent Bit (FireLens), ships every container's stdout to Datadog
-#   datadog-agent  receives APM traces on localhost:8126, collects task metrics
 #   migrate        configures sites/, creates the site once, runs bench migrate, exits
 #   gunicorn       Frappe web workers on :8000
 #   socketio       Frappe realtime on :9000
 #   worker         RQ worker for all queues
 #   scheduler      bench schedule (must run exactly once, hence desired_count = 1)
 #   nginx          :8080, static files, X-Accel-Redirect, proxies to gunicorn and socketio
+#
+# With Datadog on (datadog_api_key_secret_arn set), two sidecars join them:
+#
+#   log_router     Fluent Bit (FireLens), ships every container's stdout to Datadog
+#   datadog-agent  receives APM traces on localhost:8126, collects task metrics
+#
+# With Datadog off, every container logs to one CloudWatch log group instead.
 #
 # All containers share the task's network namespace, so they talk over localhost.
 
@@ -17,6 +22,7 @@ locals {
   bench      = "/home/frappe/frappe-bench"
   sites_path = "${local.bench}/sites"
   redis_url  = "rediss://${aws_elasticache_replication_group.this.primary_endpoint_address}:6379"
+  datadog    = var.datadog_api_key_secret_arn != null
 
   sites_mount = [{
     sourceVolume  = "sites"
@@ -29,29 +35,31 @@ locals {
   dd_service = var.datadog_service
   dd_tags    = "env:${var.environment},service:${local.dd_service},version:${var.image_tag}"
 
-  dd_env = [
+  dd_env = local.datadog ? [
     { name = "DD_ENV", value = var.environment },
     { name = "DD_SERVICE", value = local.dd_service },
     { name = "DD_VERSION", value = var.image_tag },
-  ]
+  ] : []
 
   # Python processes: traces go to the agent sidecar, trace IDs go into logs,
   # and a trace follows a request into the RQ job it enqueues.
-  python_env = concat(local.dd_env, [
+  python_env = local.datadog ? concat(local.dd_env, [
     { name = "DD_LOGS_INJECTION", value = "true" },
     { name = "DD_RQ_DISTRIBUTED_TRACING_ENABLED", value = "true" },
-  ])
+  ]) : []
 
-  ddtrace_run = "${local.bench}/env/bin/ddtrace-run"
+  # Without an agent to send traces to, run the processes unwrapped.
+  ddtrace_run = local.datadog ? ["${local.bench}/env/bin/ddtrace-run"] : []
 
   # What `bench worker` and `bench schedule` run under the hood. Calling it
   # directly keeps ddtrace in the bench virtualenv: wrapping the `bench` CLI
   # would load ddtrace into the system Python, where it isn't installed.
-  frappe_cli = [local.ddtrace_run, "${local.bench}/env/bin/python", "-m", "frappe.utils.bench_helper", "frappe"]
+  frappe_cli = concat(local.ddtrace_run, ["${local.bench}/env/bin/python", "-m", "frappe.utils.bench_helper", "frappe"])
 
-  # Every container except the log router itself logs through FireLens.
-  firelens_logs = {
-    for source in ["python", "nginx", "nodejs", "bash", "datadog-agent"] : source => {
+  # Every app container logs either through FireLens to Datadog, or straight
+  # to CloudWatch, one stream per container per task.
+  log_config = {
+    for source in ["python", "nginx", "nodejs", "bash", "datadog-agent"] : source => local.datadog ? {
       logDriver = "awsfirelens"
       options = {
         Name       = "datadog"
@@ -67,19 +75,30 @@ locals {
         name      = "apikey"
         valueFrom = var.datadog_api_key_secret_arn
       }]
+      } : {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = one(aws_cloudwatch_log_group.app[*].name)
+        awslogs-region        = var.aws_region
+        awslogs-stream-prefix = "frappe"
+      }
+      secretOptions = []
     }
   }
 
-  after_log_router = [{ containerName = "log_router", condition = "START" }]
+  after_log_router = local.datadog ? [{ containerName = "log_router", condition = "START" }] : []
 
   # App containers wait for migrate to exit 0. If it fails, they never start,
   # the task stops, and the circuit breaker rolls the deploy back.
-  after_migrate = concat(local.after_log_router, [
-    { containerName = "datadog-agent", condition = "START" },
-    { containerName = "migrate", condition = "SUCCESS" },
-  ])
+  after_migrate = concat(
+    local.after_log_router,
+    local.datadog ? [{ containerName = "datadog-agent", condition = "START" }] : [],
+    [{ containerName = "migrate", condition = "SUCCESS" }],
+  )
 
-  containers = [
+  # A for-filter rather than `cond ? [..] : []`: the two containers have
+  # different shapes, which a conditional can't unify with an empty list.
+  datadog_containers = [for c in [
     {
       name              = "log_router"
       image             = var.fluent_bit_image
@@ -117,8 +136,11 @@ locals {
       secrets = [
         { name = "DD_API_KEY", valueFrom = var.datadog_api_key_secret_arn },
       ]
-      logConfiguration = local.firelens_logs["datadog-agent"]
+      logConfiguration = local.log_config["datadog-agent"]
     },
+  ] : c if local.datadog]
+
+  app_containers = [
     {
       name        = "migrate"
       image       = local.image
@@ -137,14 +159,13 @@ locals {
         { name = "DB_ROOT_PASSWORD", valueFrom = "${local.db_master_secret_arn}:password::" },
         { name = "ADMIN_PASSWORD", valueFrom = aws_secretsmanager_secret.admin_password.arn },
       ]
-      logConfiguration = local.firelens_logs["bash"]
+      logConfiguration = local.log_config["bash"]
     },
     {
       name      = "gunicorn"
       image     = local.image
       essential = true
-      command = [
-        local.ddtrace_run,
+      command = concat(local.ddtrace_run, [
         "${local.bench}/env/bin/gunicorn",
         "--chdir=${local.sites_path}",
         "--bind=0.0.0.0:8000",
@@ -155,11 +176,11 @@ locals {
         "--timeout=120",
         "--preload",
         "frappe.app:application",
-      ]
+      ])
       dependsOn        = local.after_migrate
       mountPoints      = local.sites_mount
       environment      = local.python_env
-      logConfiguration = local.firelens_logs["python"]
+      logConfiguration = local.log_config["python"]
     },
     {
       name             = "socketio"
@@ -170,7 +191,7 @@ locals {
       dependsOn        = local.after_migrate
       mountPoints      = local.sites_mount
       environment      = local.dd_env
-      logConfiguration = local.firelens_logs["nodejs"]
+      logConfiguration = local.log_config["nodejs"]
     },
     {
       name             = "worker"
@@ -181,7 +202,7 @@ locals {
       dependsOn        = local.after_migrate
       mountPoints      = local.sites_mount
       environment      = local.python_env
-      logConfiguration = local.firelens_logs["python"]
+      logConfiguration = local.log_config["python"]
     },
     {
       name             = "scheduler"
@@ -192,7 +213,7 @@ locals {
       dependsOn        = local.after_migrate
       mountPoints      = local.sites_mount
       environment      = local.python_env
-      logConfiguration = local.firelens_logs["python"]
+      logConfiguration = local.log_config["python"]
     },
     {
       name         = "nginx"
@@ -221,9 +242,11 @@ locals {
         retries     = 3
         startPeriod = 120
       }
-      logConfiguration = local.firelens_logs["nginx"]
+      logConfiguration = local.log_config["nginx"]
     },
   ]
+
+  containers = concat(local.datadog_containers, local.app_containers)
 }
 
 resource "aws_ecs_cluster" "this" {
@@ -232,6 +255,13 @@ resource "aws_ecs_cluster" "this" {
 
 resource "aws_cloudwatch_log_group" "log_router" {
   name              = "/ecs/${var.name}/log_router"
+  retention_in_days = 14
+}
+
+# App logs when Datadog is off.
+resource "aws_cloudwatch_log_group" "app" {
+  count             = local.datadog ? 0 : 1
+  name              = "/ecs/${var.name}"
   retention_in_days = 14
 }
 

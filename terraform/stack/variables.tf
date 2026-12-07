@@ -131,8 +131,9 @@ variable "redis_node_type" {
 # Datadog
 
 variable "datadog_api_key_secret_arn" {
-  description = "Secrets Manager secret holding the bare Datadog API key. Created outside Terraform so the key never lands in state."
+  description = "Secrets Manager secret holding the bare Datadog API key, created outside Terraform so the key never lands in state. Leave null to run without Datadog: logs then go to CloudWatch and there is no APM."
   type        = string
+  default     = null
 }
 
 variable "datadog_site" {

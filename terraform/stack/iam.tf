@@ -25,11 +25,12 @@ resource "aws_iam_role_policy_attachment" "execution" {
 data "aws_iam_policy_document" "execution_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
-    resources = [
+    # compact drops the Datadog key when Datadog is off.
+    resources = compact([
       local.db_master_secret_arn,
       aws_secretsmanager_secret.admin_password.arn,
       var.datadog_api_key_secret_arn,
-    ]
+    ])
   }
 }
 

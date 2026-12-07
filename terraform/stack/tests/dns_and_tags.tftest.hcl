@@ -182,6 +182,67 @@ run "datadog_service_tag" {
   }
 }
 
+run "without_datadog_logs_go_to_cloudwatch" {
+  command = apply
+
+  variables {
+    certificate_arn            = "arn:aws:acm:us-east-1:111111111111:certificate/existing"
+    datadog_api_key_secret_arn = null
+  }
+
+  assert {
+    condition = toset([
+      for c in jsondecode(aws_ecs_task_definition.frappe.container_definitions) : c.name
+    ]) == toset(["migrate", "gunicorn", "socketio", "worker", "scheduler", "nginx"])
+    error_message = "Without Datadog, the task runs only the Frappe containers."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in jsondecode(aws_ecs_task_definition.frappe.container_definitions) :
+      c.logConfiguration.logDriver == "awslogs"
+      && c.logConfiguration.options["awslogs-group"] == "/ecs/frappe-poc"
+    ])
+    error_message = "Without Datadog, every container logs to the CloudWatch log group."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in jsondecode(aws_ecs_task_definition.frappe.container_definitions) :
+      !anytrue([for part in try(c.command, []) : strcontains(part, "ddtrace")])
+      && length([for e in c.environment : e if startswith(e.name, "DD_")]) == 0
+    ])
+    error_message = "Without Datadog, nothing runs under ddtrace or carries DD_ settings."
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_group.app) == 1
+    error_message = "Without Datadog, the app log group must exist."
+  }
+}
+
+run "with_datadog_every_container_ships_through_firelens" {
+  command = apply
+
+  variables {
+    certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/existing"
+  }
+
+  assert {
+    condition = alltrue([
+      for c in jsondecode(aws_ecs_task_definition.frappe.container_definitions) :
+      c.logConfiguration.logDriver == "awsfirelens"
+      if c.name != "log_router"
+    ])
+    error_message = "With Datadog, every container except the router logs through FireLens."
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_group.app) == 0
+    error_message = "With Datadog, no app log group is created."
+  }
+}
+
 run "data_stores_default_to_the_task_subnets" {
   command = apply
 
