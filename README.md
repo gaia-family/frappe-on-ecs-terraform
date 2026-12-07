@@ -23,7 +23,7 @@ Roughly $90/month in us-east-1 at the default sizes, before Datadog.
 ## Layout
 
 ```
-image/                  Dockerfile (Frappe v15 + ddtrace) and migrate.sh
+image/                  Dockerfile (Frappe v15 + ddtrace), apps.json and migrate.sh
 terraform/bootstrap/    state bucket, ECR repository, GitHub deploy role (apply once, by hand)
 terraform/stack/        everything else (applied by CI on every push to main)
 .github/workflows/      build image, terraform apply, verify the new task is live
@@ -93,6 +93,23 @@ service or env needs no setup in Datadog; it appears once data arrives.
 The only Datadog setup is an API key (Organization Settings, API Keys, New
 Key), stored in Secrets Manager as in step 1. Give the deploy its own key so
 it can be revoked without touching anything else.
+
+## Extra apps
+
+The image is bare Frappe. To add apps such as ERPNext or HRMS, list them in
+`image/apps.json`, pinned to a tag, each after the apps it depends on:
+
+```json
+[
+  {"url": "https://github.com/frappe/erpnext", "branch": "v15.128.0"},
+  {"url": "https://github.com/frappe/hrms", "branch": "v15.64.11"}
+]
+```
+
+The image build fetches them and builds their assets. On the next deploy,
+`migrate.sh` installs every app the site doesn't have yet, then migrates.
+To remove an app, run `bench --site <site> uninstall-app <app>` first (see
+the console command below), then take it out of `apps.json`.
 
 ## Day to day
 

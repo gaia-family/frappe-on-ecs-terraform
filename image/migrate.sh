@@ -32,7 +32,7 @@ write_json() {
 echo "Linking image assets into sites/"
 ln -sfn "$BENCH/assets" sites/assets
 
-ls -1 apps >sites/apps.txt.tmp && mv sites/apps.txt.tmp sites/apps.txt
+cp apps.txt sites/apps.txt.tmp && mv sites/apps.txt.tmp sites/apps.txt
 
 echo "Writing common_site_config.json"
 # $db_host etc. are jq variables, so the filter is single-quoted on purpose.
@@ -67,6 +67,19 @@ fi
 write_json "sites/$SITE_NAME/site_config.json" \
   '. + {host_name: $host_name}' \
   --arg host_name "https://$SITE_NAME"
+
+# Install every app in the image the site doesn't have yet: all of them on
+# first boot, and an app added to apps.json later on the next deploy.
+# apps.txt is in install order, so dependencies (erpnext) come before the
+# apps that need them (hrms).
+installed=$(bench --site "$SITE_NAME" list-apps --format json | jq -r --arg site "$SITE_NAME" '.[$site][]')
+# bench writes apps.txt without a final newline; the || keeps the last app.
+while read -r app || [ -n "$app" ]; do
+  if ! grep -qx "$app" <<<"$installed"; then
+    echo "Installing $app"
+    bench --site "$SITE_NAME" install-app "$app"
+  fi
+done <apps.txt
 
 echo "Migrating"
 start=$(date +%s)
