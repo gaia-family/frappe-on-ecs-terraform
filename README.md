@@ -1,17 +1,18 @@
 # Frappe on AWS ECS, in Terraform
 
 A barebones setup for Frappe v15 on ECS Fargate, deployed from GitHub Actions,
-with Datadog APM and logs. It assumes you already have a VPC with private
+with optional Datadog APM and logs. It assumes you already have a VPC with private
 subnets that can reach the internet (NAT or endpoints).
 
 ## What it creates
 
 - **ALB** with HTTPS, sticky sessions for Socket.IO
 - **TLS and DNS** that work with any DNS provider (see below)
-- **ECS service with one Fargate task** holding eight containers:
+- **ECS service with one Fargate task** holding six containers, eight with Datadog:
   - `migrate` configures `sites/`, creates the site on first boot, runs `bench migrate`, then exits
   - `nginx`, `gunicorn`, `socketio`, `worker`, `scheduler`: the usual Frappe processes
-  - `datadog-agent` and `log_router` (Fluent Bit): traces, metrics and logs to Datadog
+  - `datadog-agent` and `log_router` (Fluent Bit), only with Datadog on: traces, metrics and logs to Datadog.
+    Without Datadog, every container logs to the `/ecs/<name>` CloudWatch log group
 - **RDS MariaDB 10.11** (master password managed by RDS in Secrets Manager)
 - **ElastiCache Redis 7.1**, one node, TLS on (cache, queue and Socket.IO share it)
 - **EFS** mounted at `sites/` in every container (site config and uploaded files)
@@ -31,7 +32,9 @@ terraform/stack/        everything else (applied by CI on every push to main)
 
 ## First deploy
 
-1. Create the Datadog API key secret (kept out of Terraform state on purpose):
+1. Using Datadog? Create the API key secret (kept out of Terraform state on
+   purpose) and put its ARN in `datadog_api_key_secret_arn`. Skip this step to
+   run without Datadog.
 
    ```bash
    aws secretsmanager create-secret --name frappe-poc/datadog-api-key --secret-string "$DD_API_KEY"
@@ -82,7 +85,11 @@ Set one of these in your tfvars:
 Setting neither fails the plan with a message saying which to pick. With
 both set, Terraform uses your certificate and still manages the Route53 record.
 
-## Datadog
+## Datadog (optional)
+
+Leave `datadog_api_key_secret_arn` unset and the task runs without Datadog:
+no sidecars, no APM, and logs go to CloudWatch. Set it and you get the
+following.
 
 Traces, logs and container metrics are tagged with `service`, `env` and
 `version` (the image tag). Set `datadog_service` and `environment` so a

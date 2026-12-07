@@ -15,6 +15,8 @@ ecr_repository_url = "111111111111.dkr.ecr.us-east-1.amazonaws.com/frappe-poc"
 certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/00000000-0000-0000-0000-000000000000"
 # route53_zone_id = "Z0123456789ABCDEFGHIJ"
 
+# Optional: Datadog APM and logs. Leave datadog_api_key_secret_arn out to log
+# to CloudWatch instead.
 datadog_service            = "frappe"
 environment                = "poc"
 datadog_api_key_secret_arn = "arn:aws:secretsmanager:us-east-1:111111111111:secret:frappe-poc/datadog-api-key-AbCdEf"
