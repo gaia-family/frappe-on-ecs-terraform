@@ -4,6 +4,14 @@ A barebones setup for Frappe v15 on ECS Fargate, deployed from GitHub Actions,
 with Datadog APM and logs. It assumes you already have a VPC with private
 subnets that can reach the internet (NAT or endpoints).
 
+> **Status: proof of concept.** Tested end to end on AWS: first boot, login,
+> files, background jobs, realtime, and a rolling deploy with zero failed
+> requests. The defaults favor a clean teardown over durability. Before you
+> put real data on it, in `terraform/stack/data.tf` turn on
+> `deletion_protection` and `multi_az`, set `skip_final_snapshot = false`,
+> raise `backup_retention_period`, and add backups for the EFS file system
+> (AWS Backup).
+
 ## What it creates
 
 - **ALB** with HTTPS, sticky sessions for Socket.IO
@@ -42,7 +50,7 @@ terraform/stack/        everything else (applied by CI on every push to main)
    ```bash
    cd terraform/bootstrap
    terraform init
-   terraform apply -var github_repository=gaia-family/frappe-on-ecs-terraform
+   terraform apply -var github_repository=<owner>/<repo>
    ```
 
    Set `-var create_github_oidc_provider=true` if the account has no GitHub OIDC provider yet.
@@ -150,3 +158,7 @@ are ignored inline with `#trivy:ignore`, next to a comment saying why.
   US zone, scheduled jobs wait until the wall clock catches up with those
   stamps: about 5.5 hours for London, 13.5 for US Pacific. This is upstream
   Frappe behavior; background jobs you enqueue still run straight away.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
